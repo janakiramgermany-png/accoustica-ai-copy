@@ -27,7 +27,7 @@ import {
 'lucide-react';
 import { cn } from "@/lib/utils";
 import { Link } from 'react-router-dom';
-import { createPageUrl } from '@/utils';
+import { createPageUrl, getTrackStatusLabel } from '@/utils';
 
 const FILTERS = ['All', 'Ready', 'Favorites', 'Public', 'Instrumental'];
 
@@ -108,6 +108,33 @@ export default function LibraryPage() {
   const handleRefresh = async () => {
     haptics.selection();
     await queryClient.invalidateQueries({ queryKey: ['myTracks'] });
+  };
+
+  const handleRetry = async (track) => {
+    haptics.medium();
+    try {
+      const hasCustomSource = Boolean(track.lyrics || track.style || track.tags);
+      const prompt = hasCustomSource
+        ? (track.lyrics || track.prompt || track.title || '')
+        : (track.prompt || track.title || 'Retry this generation');
+      const style = track.style || track.tags || 'Pop';
+
+      const res = await base44.functions.invoke('generateMusic', {
+        mode: hasCustomSource ? 'custom' : 'simple',
+        model: track.model_version || 'V5_5',
+        prompt,
+        style,
+        title: track.title,
+        customMode: hasCustomSource,
+        instrumental: !!track.is_instrumental,
+      });
+
+      if (!res.data?.success) throw new Error(res.data?.error || 'Retry failed');
+      toast.success('Retry queued');
+      await queryClient.invalidateQueries({ queryKey: ['myTracks'] });
+    } catch (error) {
+      toast.error(error.message || 'Retry failed');
+    }
   };
 
   return (
@@ -212,6 +239,7 @@ export default function LibraryPage() {
                 onVideo={() => {setVideoTrack(track);setBottomSheetTrack(null);}}
                 onExportVideo={() => {setExportVideoTrack(track);setBottomSheetTrack(null);}}
                 onTogglePublic={() => handleTogglePublic(track)}
+                onRetry={() => handleRetry(track)}
                 onDelete={() => handleDelete(track)} />
 
               )}
@@ -269,6 +297,7 @@ function LibraryTrackRow({
   onVideo,
   onExportVideo,
   onTogglePublic,
+  onRetry,
   onDelete
 }) {
   const statusColors = { ready: '#22c55e', generating: '#c084fc', queued: '#facc15', failed: '#f87171' };
@@ -332,7 +361,7 @@ function LibraryTrackRow({
         <div className="flex items-center gap-2 mt-0.5">
           <span className="text-xs text-white/45 truncate">{creatorName}</span>
           {!isReady &&
-          <span className="text-[10px] font-medium" style={{ color: statusColors[track.status] }}>{track.status}</span>
+          <span className="text-[10px] font-medium" style={{ color: statusColors[track.status] || 'rgba(255,255,255,0.35)' }}>{getTrackStatusLabel(track.status)}</span>
           }
           {track.is_instrumental &&
           <span className="text-[10px] text-purple-400 bg-purple-400/10 px-1.5 rounded-full">Inst.</span>
@@ -358,6 +387,17 @@ function LibraryTrackRow({
             </div>
           </div>
         }
+        {track.status === 'failed' && (
+          <div className="mt-2 flex flex-col items-start gap-1">
+            <p className="text-[10px] text-red-400">{track.error_message || 'Generation failed'}</p>
+            <button
+              onClick={(e) => { e.stopPropagation(); onRetry?.(); }}
+              className="text-xs font-bold text-white bg-red-500/20 px-2 py-1 rounded hover:bg-red-500/30 transition-colors"
+            >
+              Retry Generation
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Actions */}
@@ -386,6 +426,11 @@ function LibraryTrackRow({
               <DropdownMenuItem onClick={onStems}><Mic2 className="h-4 w-4 mr-2" />Stems</DropdownMenuItem>
               <DropdownMenuItem onClick={onVideo}><Video className="h-4 w-4 mr-2" />Video</DropdownMenuItem>
               <DropdownMenuItem onClick={onExportVideo}><Film className="h-4 w-4 mr-2" />Export MP4</DropdownMenuItem>
+              {track.status === 'failed' && (
+                <DropdownMenuItem onClick={onRetry} className="text-red-300 focus:text-red-200">
+                  <Wand2 className="h-4 w-4 mr-2" />Retry Generation
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onClick={onTogglePublic}>
                 {track.is_public ? <Lock className="h-4 w-4 mr-2" /> : <Globe className="h-4 w-4 mr-2" />}
                 {track.is_public ? 'Make Private' : 'Make Public'}
